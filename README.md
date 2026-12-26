@@ -26,7 +26,8 @@ An alert goes out when a single leg **or** a round-trip total (both legs added) 
 
    | Secret | What to put |
    |---|---|
-   | `SMTP_USER` | Your Gmail address |
+   | `NTFY_TOPIC` | Phone notifications: install the ntfy app, subscribe to a hard-to-guess topic name, and put the same name here. Anyone else can subscribe to it too. Keep it private |
+   | `SMTP_USER` | For email instead: your Gmail address |
    | `SMTP_PASSWORD` | A Gmail **app password** (Google account → Security → 2-Step Verification → App passwords) |
    | `ALERT_EMAIL_TO` | Where alerts go (can be the same address) |
    | `ALERT_EMAIL_TO_2` | Optional second address. Each person gets a separate email |
@@ -34,7 +35,7 @@ An alert goes out when a single leg **or** a round-trip total (both legs added) 
    | `CALLMEBOT_APIKEY` | From CallMeBot: follow the WhatsApp steps on callmebot.com (you message their bot once and it replies with your key) |
 
 4. **Run it once by hand:** Actions → *Check flight prices* → *Run workflow*.
-   Tick "Only send a test email" to check that email works.
+   Tick "Only send a test notification" to check that alerts reach you.
    After that it runs on its own every 30 minutes.
 
 ## If a flight shows "not found"

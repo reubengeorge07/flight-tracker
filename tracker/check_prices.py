@@ -12,7 +12,7 @@ import os
 import re
 import smtplib
 import sys
-import urllib.parse
+import time
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -92,14 +92,13 @@ def latest_by_leg(rows):
     return out
 
 
-def send_emails(subject: str, body: str) -> bool:
-    """Email each configured recipient separately. True if at least one was set and all were sent."""
+def send_emails(subject: str, body: str):
+    """Email each configured recipient separately. None if not set up, else whether all were sent."""
     user = os.environ.get("SMTP_USER", "").strip()
     pw = "".join(os.environ.get("SMTP_PASSWORD", "").split())  # Gmail shows app passwords with spaces
     recipients = [a for a in (os.environ.get(k, "").strip() for k in ("ALERT_EMAIL_TO", "ALERT_EMAIL_TO_2")) if a]
     if not (user and pw and recipients):
-        print("  email not set up (needs SMTP_USER, SMTP_PASSWORD and ALERT_EMAIL_TO)")
-        return False
+        return None
     ok = True
     # Addresses are never printed: run logs of a public repo are public.
     for n, to in enumerate(recipients, 1):
@@ -119,28 +118,57 @@ def send_emails(subject: str, body: str) -> bool:
     return ok
 
 
-def notify(subject: str, body: str):
-    print(f"\n=== ALERT ===\n{subject}\n{body}\n")
-    send_emails(subject, body)
-    # WhatsApp via CallMeBot (free, messages to your own number)
-    phone, apikey = os.environ.get("CALLMEBOT_PHONE"), os.environ.get("CALLMEBOT_APIKEY")
-    if phone and apikey:
+def send_ntfy(subject: str, body: str):
+    """Push notification via ntfy.sh. None if not set up, else whether it was sent."""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        return None
+    payload = {"topic": topic, "title": subject, "message": body}
+    if os.environ.get("DASHBOARD_URL"):
+        payload["click"] = os.environ["DASHBOARD_URL"]
+    reason = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(5)
         try:
-            text = urllib.parse.quote(f"{subject}\n{body}")
-            r = requests.get(
-                f"https://api.callmebot.com/whatsapp.php?phone={phone}&text={text}&apikey={apikey}",
-                timeout=30,
-            )
-            print(f"  whatsapp: HTTP {r.status_code}")
-        except Exception as e:  # noqa: BLE001
-            print(f"  whatsapp failed: {e}")
+            r = requests.post("https://ntfy.sh/", json=payload, timeout=30)
+            if r.ok:
+                print("  ntfy sent")
+                return True
+            reason = f"HTTP {r.status_code}"
+        except requests.RequestException as e:
+            reason = type(e).__name__
+    print(f"  ntfy failed: {reason}")
+    return False
+
+
+def send_whatsapp(subject: str, body: str):
+    """WhatsApp via CallMeBot. None if not set up, else whether it was sent."""
+    phone, apikey = os.environ.get("CALLMEBOT_PHONE"), os.environ.get("CALLMEBOT_APIKEY")
+    if not (phone and apikey):
+        return None
+    try:
+        r = requests.get("https://api.callmebot.com/whatsapp.php",
+                         params={"phone": phone, "text": f"{subject}\n{body}", "apikey": apikey}, timeout=30)
+        print(f"  whatsapp: HTTP {r.status_code}")
+        return r.ok
+    except requests.RequestException as e:
+        print(f"  whatsapp failed: {type(e).__name__}")
+        return False
+
+
+def notify(subject: str, body: str) -> bool:
+    """Send through every channel that is set up. True if there is one and all succeeded."""
+    print(f"\n=== ALERT ===\n{subject}\n{body}\n")
+    results = [r for r in (send(subject, body) for send in (send_ntfy, send_emails, send_whatsapp)) if r is not None]
+    if not results:
+        print("  no notifications set up (add the NTFY_TOPIC secret)")
+    return bool(results) and all(results)
 
 
 def main():
-    if os.environ.get("TEST_EMAIL") == "true":
-        print("Sending test email ...")
-        sent = send_emails("Fare tracker test", "Email alerts are working.\n" + os.environ.get("DASHBOARD_URL", ""))
-        return 0 if sent else 1
+    if os.environ.get("TEST_NOTIFICATION") == "true":
+        return 0 if notify("Fare tracker test", "Notifications are working.") else 1
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
     rows = load_rows()

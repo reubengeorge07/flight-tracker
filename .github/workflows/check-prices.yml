@@ -5,8 +5,8 @@ on:
     - cron: "7,37 * * * *"   # every 30 min (off the hour to avoid GitHub's busiest minutes)
   workflow_dispatch:
     inputs:
-      test_email:
-        description: "Only send a test email (no price check)"
+      test_notification:
+        description: "Only send a test notification (no price check)"
         type: boolean
         default: false
 
@@ -33,11 +33,12 @@ jobs:
 
       - name: Check prices
         env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           ALERT_EMAIL_TO_2: ${{ secrets.ALERT_EMAIL_TO_2 }}
-          TEST_EMAIL: ${{ inputs.test_email }}
+          TEST_NOTIFICATION: ${{ inputs.test_notification }}
           CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
@@ -53,7 +54,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Commit new prices
-        if: ${{ !inputs.test_email }}
+        if: ${{ !inputs.test_notification }}
         run: |
           git config user.name "fare-bot"
           git config user.email "fare-bot@users.noreply.github.com"
