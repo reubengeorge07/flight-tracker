@@ -1,5 +1,5 @@
 """Check prices for the configured flights, append them to docs/data/prices.csv
-and send an alert when a leg or a round trip hits a new low.
+and send an alert when a round trip hits a new low.
 
 Prices come from Ryanair's public fare finder API (no key needed).
 """
@@ -174,10 +174,7 @@ def main():
     rows = load_rows()
 
     # Lows before this run
-    prev_leg_low, prev_trip_low = {}, {}
-    for r in rows:
-        leg, p = r["leg"], float(r["price"])
-        prev_leg_low[leg] = min(prev_leg_low.get(leg, p), p)
+    prev_trip_low = {}
     # Totals are compared once per check, after all of that check's prices are in.
     running = {}
     for _, group in itertools.groupby(rows, key=lambda r: r["timestamp"]):
@@ -213,13 +210,9 @@ def main():
 
     append_rows(new_rows)
 
-    # New lows?
+    # New round-trip lows? (single flights do not trigger alerts)
     latest = latest_by_leg(rows + new_rows)
     alerts = []
-    for r in new_rows:
-        p, prev = float(r["price"]), prev_leg_low.get(r["leg"])
-        if prev is not None and p < prev:
-            alerts.append(f"{r['leg']} ({r['route']}, {r['date']}): {p:.2f} € (previous low {prev:.2f} €)")
     for trip in CONFIG["trips"]:
         ids = trip["legs"]
         if all(i in latest for i in ids) and any(r["leg"] in ids for r in new_rows):

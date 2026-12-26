@@ -14,7 +14,7 @@ The dashboard compares the three return dates, each combined with the 24 March f
 Prices come from the public fare finder API behind ryanair.com (no key needed). It is undocumented, so it can change without notice.
 A price is only recorded when both the flight number and the date match. Fares are for one adult, without bags or seats.
 
-An alert goes out when a single leg **or** a round-trip total (both legs added) drops below its previous low.
+An alert goes out when a round-trip total (both flights added) drops below its previous low, for any of the three return dates. Single flights do not trigger alerts.
 
 ## Setup (about 15 minutes)
 
