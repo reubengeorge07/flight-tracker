@@ -6,6 +6,7 @@ Prices come from Ryanair's public fare finder API (no key needed).
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import os
 import re
@@ -127,37 +128,37 @@ def main():
 
     # Lows before this run
     prev_leg_low, prev_trip_low = {}, {}
-    running = {}
     for r in rows:
         leg, p = r["leg"], float(r["price"])
         prev_leg_low[leg] = min(prev_leg_low.get(leg, p), p)
-        running[leg] = p
-        trip = next(t for t in CONFIG["trips"] if t["name"] == r["trip"])
-        ids = [l["id"] for l in trip["legs"]]
-        if all(i in running for i in ids):
-            tot = sum(running[i] for i in ids)
-            prev_trip_low[trip["name"]] = min(prev_trip_low.get(trip["name"], tot), tot)
+    # Totals are compared once per check, after all of that check's prices are in.
+    running = {}
+    for _, group in itertools.groupby(rows, key=lambda r: r["timestamp"]):
+        running.update(latest_by_leg(group))
+        for trip in CONFIG["trips"]:
+            if all(i in running for i in trip["legs"]):
+                tot = sum(running[i] for i in trip["legs"])
+                prev_trip_low[trip["name"]] = min(prev_trip_low.get(trip["name"], tot), tot)
 
     new_rows, failures = [], []
-    for trip in CONFIG["trips"]:
-        for leg in trip["legs"]:
-            print(f"Checking {leg['flight']} {leg['origin']}->{leg['destination']} {leg['date']} ...")
-            try:
-                price = ryanair_price(leg)
-            except Exception as e:  # noqa: BLE001
-                print(f"  ERROR: {e}")
-                failures.append(leg["id"])
-                continue
-            if price is None:
-                print("  flight not found in results (sold out, not on sale, or response format changed - see debug/)")
-                failures.append(leg["id"])
-                continue
-            print(f"  {price:.2f} {CONFIG['currency']}")
-            new_rows.append({
-                "timestamp": now.isoformat(), "trip": trip["name"], "leg": leg["id"],
-                "carrier": leg["carrier"], "route": f"{leg['origin']}-{leg['destination']}",
-                "date": leg["date"], "price": f"{price:.2f}", "currency": CONFIG["currency"],
-            })
+    for leg in CONFIG["legs"]:
+        print(f"Checking {leg['flight']} {leg['origin']}->{leg['destination']} {leg['date']} ...")
+        try:
+            price = ryanair_price(leg)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ERROR: {e}")
+            failures.append(leg["id"])
+            continue
+        if price is None:
+            print("  flight not found in results (sold out, not on sale, or response format changed - see debug/)")
+            failures.append(leg["id"])
+            continue
+        print(f"  {price:.2f} {CONFIG['currency']}")
+        new_rows.append({
+            "timestamp": now.isoformat(), "trip": "Ryanair", "leg": leg["id"],
+            "carrier": leg["carrier"], "route": f"{leg['origin']}-{leg['destination']}",
+            "date": leg["date"], "price": f"{price:.2f}", "currency": CONFIG["currency"],
+        })
 
     if not new_rows:
         print("No prices fetched this run.")
@@ -173,8 +174,8 @@ def main():
         if prev is not None and p < prev:
             alerts.append(f"{r['leg']} ({r['route']}, {r['date']}): {p:.2f} € (previous low {prev:.2f} €)")
     for trip in CONFIG["trips"]:
-        ids = [l["id"] for l in trip["legs"]]
-        if all(i in latest for i in ids) and any(r["trip"] == trip["name"] for r in new_rows):
+        ids = trip["legs"]
+        if all(i in latest for i in ids) and any(r["leg"] in ids for r in new_rows):
             tot = sum(latest[i] for i in ids)
             prev = prev_trip_low.get(trip["name"])
             if prev is not None and tot < prev:
@@ -183,7 +184,7 @@ def main():
     if alerts:
         totals = []
         for trip in CONFIG["trips"]:
-            ids = [l["id"] for l in trip["legs"]]
+            ids = trip["legs"]
             if all(i in latest for i in ids):
                 totals.append(f"{trip['name']} now: {sum(latest[i] for i in ids):.2f} €")
         dash = os.environ.get("DASHBOARD_URL", "")

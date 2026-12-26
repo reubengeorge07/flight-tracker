@@ -1,12 +1,14 @@
 {
   "currency": "EUR",
+  "legs": [
+    { "id": "FR5783",       "carrier": "ryanair", "origin": "FMM", "destination": "FAO", "date": "2027-03-24", "flight": "FR5783" },
+    { "id": "FR5782-28MAR", "carrier": "ryanair", "origin": "FAO", "destination": "FMM", "date": "2027-03-28", "flight": "FR5782" },
+    { "id": "FR5782-30MAR", "carrier": "ryanair", "origin": "FAO", "destination": "FMM", "date": "2027-03-30", "flight": "FR5782" },
+    { "id": "FR5782",       "carrier": "ryanair", "origin": "FAO", "destination": "FMM", "date": "2027-03-31", "flight": "FR5782" }
+  ],
   "trips": [
-    {
-      "name": "Ryanair",
-      "legs": [
-        { "id": "FR5783", "carrier": "ryanair",   "origin": "FMM", "destination": "FAO", "date": "2027-03-24", "flight": "FR5783" },
-        { "id": "FR5782", "carrier": "ryanair",   "origin": "FAO", "destination": "FMM", "date": "2027-03-31", "flight": "FR5782" }
-      ]
-    }
+    { "name": "Return 28 Mar", "legs": ["FR5783", "FR5782-28MAR"] },
+    { "name": "Return 30 Mar", "legs": ["FR5783", "FR5782-30MAR"] },
+    { "name": "Return 31 Mar", "legs": ["FR5783", "FR5782"] }
   ]
 }

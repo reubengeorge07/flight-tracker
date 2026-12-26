@@ -5,7 +5,11 @@ Checks these flights every 30 minutes on GitHub Actions, logs the price, and pin
 | Flight | Route | Date |
 |---|---|---|
 | FR5783 | Memmingen → Faro | Wed 24 Mar 2027 |
+| FR5782 | Faro → Memmingen | Sun 28 Mar 2027 |
+| FR5782 | Faro → Memmingen | Tue 30 Mar 2027 |
 | FR5782 | Faro → Memmingen | Wed 31 Mar 2027 |
+
+The dashboard compares the three return dates, each combined with the 24 March flight out.
 
 Prices come from the public fare finder API behind ryanair.com (no key needed). It is undocumented, so it can change without notice.
 A price is only recorded when both the flight number and the date match. Fares are for one adult, without bags or seats.
@@ -40,7 +44,7 @@ If the format changed, the parsing lives in `ryanair_price()` in `tracker/check_
 
 ## Changing flights
 
-Edit `config.json`. Each leg needs an `id`, `carrier` (`ryanair`), airports, date and flight number.
+Edit `config.json`. Each entry in `legs` needs a unique `id`, `carrier` (`ryanair`), airports, date and flight number. `trips` lists which leg ids make a round trip.
 Then update the `LEGS` / `TRIPS` labels at the top of the script in `docs/index.html`.
 
 ## Notes

@@ -57,10 +57,16 @@
 <body>
 <div class="viz-root">
 <main>
-  <h1>Faro, 24–31 March</h1>
+  <h1>Faro, from 24 March</h1>
   <p class="sub" id="sub">Loading…</p>
 
   <div class="tiles" id="tiles"></div>
+
+  <div class="card">
+    <h2>Compare return dates</h2>
+    <p>Each with the 24 March flight out, one adult, EUR</p>
+    <div id="compare" style="overflow-x:auto"></div>
+  </div>
 
   <div class="card">
     <h2>Round-trip price</h2>
@@ -87,10 +93,17 @@
 
 <script>
 const LEGS = {
-  FR5783: { trip: "Ryanair",   label: "FR5783 Memmingen → Faro, 24 Mar", slot: 1 },
-  FR5782: { trip: "Ryanair",   label: "FR5782 Faro → Memmingen, 31 Mar", slot: 2 },
+  "FR5783":       { label: "FR5783 Memmingen → Faro, 24 Mar", short: "Out 24 Mar",  slot: 1 },
+  "FR5782-28MAR": { label: "FR5782 Faro → Memmingen, 28 Mar", short: "Back 28 Mar", slot: 3 },
+  "FR5782-30MAR": { label: "FR5782 Faro → Memmingen, 30 Mar", short: "Back 30 Mar", slot: 4 },
+  "FR5782":       { label: "FR5782 Faro → Memmingen, 31 Mar", short: "Back 31 Mar", slot: 2 },
 };
-const TRIPS = { Ryanair: { legs: ["FR5783", "FR5782"], slot: 1 } };
+// legs: [outbound, return]
+const TRIPS = {
+  "Return Sun 28 Mar": { legs: ["FR5783", "FR5782-28MAR"], short: "28 Mar", slot: 3 },
+  "Return Tue 30 Mar": { legs: ["FR5783", "FR5782-30MAR"], short: "30 Mar", slot: 4 },
+  "Return Wed 31 Mar": { legs: ["FR5783", "FR5782"],       short: "31 Mar", slot: 2 },
+};
 
 const css = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
 const eur = n => "€" + n.toFixed(2);
@@ -107,7 +120,7 @@ function parseCSV(text) {
 }
 
 function tripSeries(rows) {
-  const latest = {}; const out = { Ryanair: [] };
+  const latest = {}; const out = Object.fromEntries(Object.keys(TRIPS).map(n => [n, []]));
   for (const r of rows) {
     latest[r.leg] = r.price;
     for (const [name, t] of Object.entries(TRIPS)) {
@@ -136,11 +149,14 @@ const endLabels = {
     ctx.font = "12px system-ui, sans-serif";
     ctx.fillStyle = css("--text-primary");
     ctx.textBaseline = "middle";
-    chart.data.datasets.forEach((ds, i) => {
-      const meta = chart.getDatasetMeta(i);
-      if (meta.hidden || !meta.data.length) return;
-      const p = meta.data[meta.data.length - 1];
-      ctx.fillText(ds.short, p.x + 8, p.y);
+    const labels = chart.data.datasets.flatMap((ds, i) => {
+      const p = chart.getDatasetMeta(i).data.at(-1);
+      return p ? [{ text: ds.short, x: p.x + 8, y: p.y }] : [];
+    }).sort((a, b) => b.y - a.y);
+    // Nudge labels up so close prices don't overlap
+    labels.forEach((l, i) => {
+      if (i) l.y = Math.min(l.y, labels[i - 1].y - 14);
+      ctx.fillText(l.text, l.x, l.y);
     });
     ctx.restore();
   },
@@ -155,9 +171,9 @@ function makeChart(canvas, datasets) {
     options: {
       maintainAspectRatio: false,
       animation: false,
-      layout: { padding: { right: 64 } },
+      layout: { padding: { right: 84 } },
       interaction: { mode: "index", intersect: false },
-      elements: { line: { borderWidth: 2, stepped: "before" }, point: { radius: 0, hoverRadius: 5, hitRadius: 12 } },
+      elements: { line: { borderWidth: 2, stepped: "before" }, point: { radius: c => c.dataset.data.length === 1 ? 4 : 0, hoverRadius: 5, hitRadius: 12 } },
       scales: {
         x: { type: "time", time: { tooltipFormat: "d MMM, HH:mm" }, grid: { display: false }, ticks: { color: muted, maxRotation: 0, autoSkipPadding: 24 }, border: { color: grid } },
         y: { grid: { color: grid }, border: { display: false }, ticks: { color: muted, callback: v => "€" + v } },
@@ -192,25 +208,41 @@ async function main() {
   for (const [name, pts] of Object.entries(trips)) {
     const color = css(`--series-${TRIPS[name].slot}`);
     if (!pts.length) {
-      tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name} round trip</div><div class="value">–</div><div class="meta">Waiting for both legs</div></div>`);
+      tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name}</div><div class="value">–</div><div class="meta">Waiting for both legs</div></div>`);
       continue;
     }
     const now = pts[pts.length - 1].y, low = Math.min(...pts.map(p => p.y)), high = Math.max(...pts.map(p => p.y));
     const meta = now <= low ? `<span class="atlow">✓ At its lowest so far</span>` : `Low ${eur(low)} · high ${eur(high)}`;
-    tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name} round trip</div><div class="value">${eur(now)}</div><div class="meta">${meta}</div></div>`);
+    tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name}</div><div class="value">${eur(now)}</div><div class="meta">${meta}</div></div>`);
   }
   document.getElementById("tiles").innerHTML = tiles.join("");
 
+  // Return-date comparison
+  const lastRow = {};
+  for (const r of rows) lastRow[r.leg] = r;
+  const best = Math.min(...Object.values(trips).filter(p => p.length).map(p => p[p.length - 1].y));
+  document.getElementById("compare").innerHTML =
+    `<table><tr><th>Return</th><th>Flight back</th><th>Round trip</th><th>Lowest so far</th><th>Compared</th></tr>` +
+    Object.entries(trips).map(([name, pts]) => {
+      const back = lastRow[TRIPS[name].legs[1]];
+      const day = name.replace("Return ", "");
+      if (!pts.length) return `<tr><td>${day}</td><td>${back ? eur(back.price) : "–"}</td><td colspan="3">Waiting for prices</td></tr>`;
+      const now = pts[pts.length - 1].y, diff = now - best;
+      const stale = TRIPS[name].legs.some(l => +lastRow[l].t !== +last) ? " (old price, not found in last check)" : "";
+      return `<tr><td>${day}</td><td>${eur(back.price)}</td><td><b>${eur(now)}</b>${stale}</td><td>${eur(Math.min(...pts.map(p => p.y)))}</td>` +
+        `<td>${diff < 0.005 ? "✓ Cheapest" : "+" + eur(diff)}</td></tr>`;
+    }).join("") + `</table>`;
+
   // Round-trip chart
   const tripDs = Object.entries(trips).filter(([, p]) => p.length).map(([name, pts]) => ({
-    label: name, short: name, data: pts, borderColor: css(`--series-${TRIPS[name].slot}`), backgroundColor: css(`--series-${TRIPS[name].slot}`),
+    label: name, short: TRIPS[name].short, data: pts, borderColor: css(`--series-${TRIPS[name].slot}`), backgroundColor: css(`--series-${TRIPS[name].slot}`),
   }));
   document.getElementById("legend-trip").innerHTML = legendHTML(tripDs.map(d => ({ color: d.borderColor, label: d.label })));
   makeChart(document.getElementById("trip"), tripDs);
 
   // Per-leg chart
   const legDs = Object.entries(LEGS).map(([id, l]) => ({
-    label: l.label, short: id, borderColor: css(`--series-${l.slot}`), backgroundColor: css(`--series-${l.slot}`),
+    label: l.label, short: l.short, borderColor: css(`--series-${l.slot}`), backgroundColor: css(`--series-${l.slot}`),
     data: rows.filter(r => r.leg === id).map(r => ({ x: r.t, y: r.price })),
   })).filter(d => d.data.length);
   document.getElementById("legend-legs").innerHTML = legendHTML(legDs.map(d => ({ color: d.borderColor, label: d.label })));
@@ -220,7 +252,7 @@ async function main() {
   const recent = rows.slice(-40).reverse();
   document.getElementById("table").innerHTML =
     `<table><tr><th>Checked</th><th>Flight</th><th>Price</th></tr>` +
-    recent.map(r => `<tr><td>${r.t.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td><td>${r.leg}</td><td>${eur(r.price)}</td></tr>`).join("") +
+    recent.map(r => `<tr><td>${r.t.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td><td>${LEGS[r.leg]?.label ?? r.leg}</td><td>${eur(r.price)}</td></tr>`).join("") +
     `</table>`;
 }
 main();
