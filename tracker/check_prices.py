@@ -92,11 +92,17 @@ def latest_by_leg(rows):
     return out
 
 
-def notify(subject: str, body: str):
-    print(f"\n=== ALERT ===\n{subject}\n{body}\n")
-    # Email (Gmail: use an app password)
-    user, pw, to = (os.environ.get(k) for k in ("SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO"))
-    if user and pw and to:
+def send_emails(subject: str, body: str) -> bool:
+    """Email each configured recipient separately. True if at least one was set and all were sent."""
+    user = os.environ.get("SMTP_USER", "").strip()
+    pw = "".join(os.environ.get("SMTP_PASSWORD", "").split())  # Gmail shows app passwords with spaces
+    recipients = [a for a in (os.environ.get(k, "").strip() for k in ("ALERT_EMAIL_TO", "ALERT_EMAIL_TO_2")) if a]
+    if not (user and pw and recipients):
+        print("  email not set up (needs SMTP_USER, SMTP_PASSWORD and ALERT_EMAIL_TO)")
+        return False
+    ok = True
+    # Addresses are never printed: run logs of a public repo are public.
+    for n, to in enumerate(recipients, 1):
         try:
             msg = EmailMessage()
             msg["Subject"], msg["From"], msg["To"] = subject, user, to
@@ -105,9 +111,17 @@ def notify(subject: str, body: str):
             with smtplib.SMTP_SSL(host, 465, timeout=30) as s:
                 s.login(user, pw)
                 s.send_message(msg)
-            print("  email sent")
+            print(f"  email {n} of {len(recipients)} sent")
         except Exception as e:  # noqa: BLE001
-            print(f"  email failed: {e}")
+            ok = False
+            reason = f" (SMTP code {e.smtp_code})" if isinstance(e, smtplib.SMTPResponseException) else ""
+            print(f"  email {n} of {len(recipients)} failed: {type(e).__name__}{reason}")
+    return ok
+
+
+def notify(subject: str, body: str):
+    print(f"\n=== ALERT ===\n{subject}\n{body}\n")
+    send_emails(subject, body)
     # WhatsApp via CallMeBot (free, messages to your own number)
     phone, apikey = os.environ.get("CALLMEBOT_PHONE"), os.environ.get("CALLMEBOT_APIKEY")
     if phone and apikey:
@@ -123,6 +137,11 @@ def notify(subject: str, body: str):
 
 
 def main():
+    if os.environ.get("TEST_EMAIL") == "true":
+        print("Sending test email ...")
+        sent = send_emails("Fare tracker test", "Email alerts are working.\n" + os.environ.get("DASHBOARD_URL", ""))
+        return 0 if sent else 1
+
     now = datetime.now(timezone.utc).replace(microsecond=0)
     rows = load_rows()
 

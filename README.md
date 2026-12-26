@@ -29,10 +29,12 @@ An alert goes out when a single leg **or** a round-trip total (both legs added) 
    | `SMTP_USER` | Your Gmail address |
    | `SMTP_PASSWORD` | A Gmail **app password** (Google account → Security → 2-Step Verification → App passwords) |
    | `ALERT_EMAIL_TO` | Where alerts go (can be the same address) |
+   | `ALERT_EMAIL_TO_2` | Optional second address. Each person gets a separate email |
    | `CALLMEBOT_PHONE` | Your WhatsApp number with country code, e.g. `+4915112345678` |
    | `CALLMEBOT_APIKEY` | From CallMeBot: follow the WhatsApp steps on callmebot.com (you message their bot once and it replies with your key) |
 
 4. **Run it once by hand:** Actions → *Check flight prices* → *Run workflow*.
+   Tick "Only send a test email" to check that email works.
    After that it runs on its own every 30 minutes.
 
 ## If a flight shows "not found"
