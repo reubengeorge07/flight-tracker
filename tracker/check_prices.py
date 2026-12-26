@@ -1,9 +1,7 @@
 """Check prices for the configured flights, append them to docs/data/prices.csv
 and send an alert when a leg or a round trip hits a new low.
 
-Ryanair:   Ryanair's public, read-only MCP server (no key needed).
-Lufthansa: Google Flights via SerpApi (free key, 250 searches/month), so it is
-           checked less often than Ryanair (see config.json).
+Prices come from Ryanair's public fare finder API (no key needed).
 """
 from __future__ import annotations
 
@@ -35,197 +33,35 @@ def norm_flight(s) -> str:
 def save_debug(name: str, payload) -> None:
     DEBUG_DIR.mkdir(exist_ok=True)
     text = payload if isinstance(payload, str) else json.dumps(payload, indent=2, ensure_ascii=False)
-    (DEBUG_DIR / name).write_text(text)
+    (DEBUG_DIR / name).write_text(text, encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
-# Ryanair MCP client (Streamable HTTP, JSON-RPC)
+# Ryanair fare finder (the public API behind ryanair.com, no key needed)
 # --------------------------------------------------------------------------- #
-RYANAIR_MCP = "https://services-api.ryanair.com/mcp-server/mcp"
-
-
-class McpClient:
-    def __init__(self, url: str):
-        self.url = url
-        self.s = requests.Session()
-        self.s.headers.update({
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-            "User-Agent": "personal-fare-tracker/1.0",
-        })
-        self._id = 0
-
-    def _post(self, method: str, params: dict | None = None, notify: bool = False):
-        body = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            body["params"] = params
-        if not notify:
-            self._id += 1
-            body["id"] = self._id
-        r = self.s.post(self.url, json=body, timeout=TIMEOUT)
-        r.raise_for_status()
-        sid = r.headers.get("Mcp-Session-Id")
-        if sid:
-            self.s.headers["Mcp-Session-Id"] = sid
-        if notify or not r.content:
-            return None
-        if "text/event-stream" in r.headers.get("Content-Type", ""):
-            msg = None
-            for line in r.text.splitlines():
-                if line.startswith("data:"):
-                    try:
-                        cand = json.loads(line[5:].strip())
-                    except json.JSONDecodeError:
-                        continue
-                    if cand.get("id") == body.get("id"):
-                        msg = cand
-            if msg is None:
-                raise RuntimeError(f"No JSON-RPC reply in SSE stream for {method}")
-        else:
-            msg = r.json()
-        if "error" in msg:
-            raise RuntimeError(f"MCP error on {method}: {msg['error']}")
-        return msg.get("result")
-
-    def start(self):
-        self._post("initialize", {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "fare-tracker", "version": "1.0"},
-        })
-        self._post("notifications/initialized", notify=True)
-
-    def call(self, tool: str, args: dict):
-        return self._post("tools/call", {"name": tool, "arguments": args})
-
-
-PRICE_KEYS = ["amount", "price", "fare", "totalPrice", "farePrice", "value", "total"]
-
-
-def _walk(obj):
-    yield obj
-    if isinstance(obj, dict):
-        for v in obj.values():
-            yield from _walk(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            yield from _walk(v)
-
-
-def _first_price(obj):
-    """Breadth-first search for the first price-like number inside obj."""
-    queue = [obj]
-    while queue:
-        cur = queue.pop(0)
-        if isinstance(cur, dict):
-            for k in PRICE_KEYS:
-                v = cur.get(k)
-                if isinstance(v, (int, float)) and v > 0:
-                    return float(v)
-                if isinstance(v, str) and re.fullmatch(r"\d+(?:[.,]\d+)?", v.strip()):
-                    return float(v.replace(",", "."))
-            queue.extend(v for v in cur.values() if isinstance(v, (dict, list)))
-        elif isinstance(cur, list):
-            queue.extend(cur)
-    return None
-
-
-def extract_flight_price(result, flight: str):
-    """Find the fare for `flight` in an MCP tool result (JSON or text)."""
-    target = norm_flight(flight)
-    blobs = []
-    if isinstance(result, dict):
-        if result.get("structuredContent"):
-            blobs.append(result["structuredContent"])
-        for c in result.get("content", []) or []:
-            if c.get("type") == "text":
-                try:
-                    blobs.append(json.loads(c["text"]))
-                except (json.JSONDecodeError, TypeError):
-                    blobs.append(c["text"])
-
-    for blob in blobs:
-        if isinstance(blob, str):
-            # Text fallback: price shortly after the flight number.
-            m = re.search(r"FR\s*" + target[2:] + r"\b", blob, re.I)
-            if m:
-                window = blob[m.end(): m.end() + 400]
-                p = re.search(r"(?:€|EUR)?\s*(\d{1,4}(?:[.,]\d{2}))", window)
-                if p:
-                    return float(p.group(1).replace(",", "."))
-            continue
-        for node in _walk(blob):
-            if not isinstance(node, dict):
-                continue
-            hit = any(
-                isinstance(v, str) and norm_flight(v) == target
-                for k, v in node.items() if "flight" in k.lower() or k.lower() in ("number", "code")
-            )
-            if hit:
-                price = _first_price(node)
-                if price is not None:
-                    return price
-    return None
+RYANAIR_FARES = "https://services-api.ryanair.com/farfnd/v4/oneWayFares"
 
 
 def ryanair_price(leg: dict):
-    client = McpClient(RYANAIR_MCP)
-    client.start()
-    result = client.call("search_flights", {
-        "origin": leg["origin"],
-        "destination": leg["destination"],
-        "dateOut": leg["date"],
-        "roundTrip": False,
-        "passengers": {"adults": CONFIG["passengers"]},
-    })
-    save_debug(f"ryanair_{leg['id']}.json", result)
-    price = extract_flight_price(result, leg["flight"])
-    if price is None:
-        # Fallback: ask for a booking link for that exact flight, which checks live availability.
-        result2 = client.call("get_booking_link", {
-            "origin": leg["origin"],
-            "destination": leg["destination"],
-            "dateOut": leg["date"],
-            "flightNumber": leg["flight"],
-            "currencyCode": CONFIG["currency"],
-        })
-        save_debug(f"ryanair_{leg['id']}_bookinglink.json", result2)
-        price = extract_flight_price(result2, leg["flight"])
-    return price
-
-
-# --------------------------------------------------------------------------- #
-# Lufthansa via SerpApi Google Flights
-# --------------------------------------------------------------------------- #
-def lufthansa_price(leg: dict):
-    key = os.environ.get("SERPAPI_KEY")
-    if not key:
-        print("  SERPAPI_KEY not set - skipping Lufthansa")
-        return None
-    params = {
-        "engine": "google_flights",
-        "departure_id": leg["origin"],
-        "arrival_id": leg["destination"],
-        "outbound_date": leg["date"],
-        "type": "2",  # one way
+    """Return the fare for exactly this flight number on this date, or None."""
+    r = requests.get(RYANAIR_FARES, params={
+        "departureAirportIataCode": leg["origin"],
+        "arrivalAirportIataCode": leg["destination"],
+        "outboundDepartureDateFrom": leg["date"],
+        "outboundDepartureDateTo": leg["date"],
         "currency": CONFIG["currency"],
-        "hl": "en",
-        "gl": "de",
-        "adults": CONFIG["passengers"],
-        "api_key": key,
-    }
-    r = requests.get("https://serpapi.com/search.json", params=params, timeout=TIMEOUT)
+    }, timeout=TIMEOUT)
     r.raise_for_status()
     data = r.json()
-    save_debug(f"lufthansa_{leg['id']}.json", {k: v for k, v in data.items() if k != "search_metadata"})
-    target = norm_flight(leg["flight"])
-    best = None
-    for group in ("best_flights", "other_flights"):
-        for itin in data.get(group, []) or []:
-            numbers = {norm_flight(seg.get("flight_number", "")) for seg in itin.get("flights", [])}
-            if target in numbers and isinstance(itin.get("price"), (int, float)):
-                best = itin["price"] if best is None else min(best, itin["price"])
-    return float(best) if best is not None else None
+    save_debug(f"ryanair_{leg['id']}.json", data)
+    for fare in data.get("fares") or []:
+        out = fare["outbound"]
+        if (norm_flight(out["flightNumber"]) == norm_flight(leg["flight"])
+                and out["departureDate"].startswith(leg["date"])):
+            if out["price"]["currencyCode"] != CONFIG["currency"]:
+                raise RuntimeError(f"Unexpected currency {out['price']['currencyCode']}")
+            return float(out["price"]["value"])
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -253,11 +89,6 @@ def latest_by_leg(rows):
     for r in rows:
         out[r["leg"]] = float(r["price"])
     return out
-
-
-def last_check(rows, carrier):
-    ts = [r["timestamp"] for r in rows if r["carrier"] == carrier]
-    return datetime.fromisoformat(max(ts)) if ts else None
 
 
 def notify(subject: str, body: str):
@@ -293,15 +124,9 @@ def notify(subject: str, body: str):
 def main():
     now = datetime.now(timezone.utc).replace(microsecond=0)
     rows = load_rows()
-    force_lh = os.environ.get("FORCE_LUFTHANSA") == "1"
-
-    lh_last = last_check(rows, "lufthansa")
-    lh_due = force_lh or lh_last is None or (now - lh_last).total_seconds() >= \
-        CONFIG["lufthansa_min_hours_between_checks"] * 3600
 
     # Lows before this run
     prev_leg_low, prev_trip_low = {}, {}
-    trips_by_leg = {leg["id"]: t["name"] for t in CONFIG["trips"] for leg in t["legs"]}
     running = {}
     for r in rows:
         leg, p = r["leg"], float(r["price"])
@@ -316,11 +141,9 @@ def main():
     new_rows, failures = [], []
     for trip in CONFIG["trips"]:
         for leg in trip["legs"]:
-            if leg["carrier"] == "lufthansa" and not lh_due:
-                continue
             print(f"Checking {leg['flight']} {leg['origin']}->{leg['destination']} {leg['date']} ...")
             try:
-                price = ryanair_price(leg) if leg["carrier"] == "ryanair" else lufthansa_price(leg)
+                price = ryanair_price(leg)
             except Exception as e:  # noqa: BLE001
                 print(f"  ERROR: {e}")
                 failures.append(leg["id"])

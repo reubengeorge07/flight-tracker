@@ -89,10 +89,8 @@
 const LEGS = {
   FR5783: { trip: "Ryanair",   label: "FR5783 Memmingen → Faro, 24 Mar", slot: 1 },
   FR5782: { trip: "Ryanair",   label: "FR5782 Faro → Memmingen, 31 Mar", slot: 2 },
-  LH4178: { trip: "Lufthansa", label: "LH4178 Munich → Faro, 24 Mar",    slot: 3 },
-  LH1787: { trip: "Lufthansa", label: "LH1787 Faro → Munich, 31 Mar",    slot: 4 },
 };
-const TRIPS = { Ryanair: { legs: ["FR5783", "FR5782"], slot: 1 }, Lufthansa: { legs: ["LH4178", "LH1787"], slot: 3 } };
+const TRIPS = { Ryanair: { legs: ["FR5783", "FR5782"], slot: 1 } };
 
 const css = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
 const eur = n => "€" + n.toFixed(2);
@@ -109,7 +107,7 @@ function parseCSV(text) {
 }
 
 function tripSeries(rows) {
-  const latest = {}; const out = { Ryanair: [], Lufthansa: [] };
+  const latest = {}; const out = { Ryanair: [] };
   for (const r of rows) {
     latest[r.leg] = r.price;
     for (const [name, t] of Object.entries(TRIPS)) {

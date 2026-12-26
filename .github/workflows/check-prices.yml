@@ -4,11 +4,6 @@ on:
   schedule:
     - cron: "7,37 * * * *"   # every 30 min (off the hour to avoid GitHub's busiest minutes)
   workflow_dispatch:
-    inputs:
-      force_lufthansa:
-        description: "Check Lufthansa now, even if it was checked recently"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -33,14 +28,12 @@ jobs:
 
       - name: Check prices
         env:
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          FORCE_LUFTHANSA: ${{ inputs.force_lufthansa && '1' || '0' }}
         run: python tracker/check_prices.py
 
       - name: Save raw API responses (for debugging)

@@ -1,20 +1,11 @@
 {
   "currency": "EUR",
-  "passengers": 1,
-  "lufthansa_min_hours_between_checks": 8,
   "trips": [
     {
       "name": "Ryanair",
       "legs": [
         { "id": "FR5783", "carrier": "ryanair",   "origin": "FMM", "destination": "FAO", "date": "2027-03-24", "flight": "FR5783" },
         { "id": "FR5782", "carrier": "ryanair",   "origin": "FAO", "destination": "FMM", "date": "2027-03-31", "flight": "FR5782" }
-      ]
-    },
-    {
-      "name": "Lufthansa",
-      "legs": [
-        { "id": "LH4178", "carrier": "lufthansa", "origin": "MUC", "destination": "FAO", "date": "2027-03-24", "flight": "LH4178" },
-        { "id": "LH1787", "carrier": "lufthansa", "origin": "FAO", "destination": "MUC", "date": "2027-03-31", "flight": "LH1787" }
       ]
     }
   ]
