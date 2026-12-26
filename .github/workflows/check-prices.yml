@@ -1,0 +1,60 @@
+name: Check flight prices
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # every 30 min (off the hour to avoid GitHub's busiest minutes)
+  workflow_dispatch:
+    inputs:
+      force_lufthansa:
+        description: "Check Lufthansa now, even if it was checked recently"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: price-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Check prices
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          FORCE_LUFTHANSA: ${{ inputs.force_lufthansa && '1' || '0' }}
+        run: python tracker/check_prices.py
+
+      - name: Save raw API responses (for debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-${{ github.run_id }}
+          path: debug/
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Commit new prices
+        run: |
+          git config user.name "fare-bot"
+          git config user.email "fare-bot@users.noreply.github.com"
+          git add docs/data/prices.csv
+          git diff --cached --quiet || (git commit -m "Prices $(date -u +%FT%RZ)" && git push)

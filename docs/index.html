@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faro fare tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f6f6f4; --surface-1: #ffffff; --border: #e4e4e0;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --good: #008a17;
+  }
+  @media (prefers-color-scheme: dark) {
+    .viz-root {
+      color-scheme: dark;
+      --page: #111111; --surface-1: #191919; --border: #2c2c2c;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --good: #0aac23;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root {
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--page); color: var(--text-primary); min-height: 100vh;
+    padding: 20px 16px 40px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 2px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; font-size: 14px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .tile .label { font-size: 13px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+  .tile .value { font-size: 30px; font-weight: 650; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .tile .meta { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .tile .atlow { color: var(--good); font-weight: 600; }
+  .card { margin-bottom: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 2px; }
+  .card p { font-size: 13px; color: var(--text-secondary); margin: 0 0 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-primary); margin-bottom: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .chart-box { position: relative; height: 300px; }
+  details { font-size: 13px; }
+  summary { cursor: pointer; color: var(--text-secondary); }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-secondary); font-weight: 500; }
+  .empty { color: var(--text-secondary); padding: 40px 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main>
+  <h1>Faro, 24–31 March</h1>
+  <p class="sub" id="sub">Loading…</p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="card">
+    <h2>Round-trip price</h2>
+    <p>Both legs added up, one adult, EUR</p>
+    <div class="legend" id="legend-trip"></div>
+    <div class="chart-box"><canvas id="trip"></canvas></div>
+  </div>
+
+  <div class="card">
+    <h2>Each flight</h2>
+    <p>One-way price per leg</p>
+    <div class="legend" id="legend-legs"></div>
+    <div class="chart-box"><canvas id="legs"></canvas></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Table of recent checks</summary>
+      <div id="table"></div>
+    </details>
+  </div>
+</main>
+</div>
+
+<script>
+const LEGS = {
+  FR5783: { trip: "Ryanair",   label: "FR5783 Memmingen → Faro, 24 Mar", slot: 1 },
+  FR5782: { trip: "Ryanair",   label: "FR5782 Faro → Memmingen, 31 Mar", slot: 2 },
+  LH4178: { trip: "Lufthansa", label: "LH4178 Munich → Faro, 24 Mar",    slot: 3 },
+  LH1787: { trip: "Lufthansa", label: "LH1787 Faro → Munich, 31 Mar",    slot: 4 },
+};
+const TRIPS = { Ryanair: { legs: ["FR5783", "FR5782"], slot: 1 }, Lufthansa: { legs: ["LH4178", "LH1787"], slot: 3 } };
+
+const css = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+const eur = n => "€" + n.toFixed(2);
+
+function parseCSV(text) {
+  const [head, ...lines] = text.trim().split(/\r?\n/);
+  const keys = head.split(",");
+  return lines.filter(Boolean).map(l => {
+    const v = l.split(","); const o = {};
+    keys.forEach((k, i) => o[k] = v[i]);
+    o.t = new Date(o.timestamp); o.price = parseFloat(o.price);
+    return o;
+  }).sort((a, b) => a.t - b.t);
+}
+
+function tripSeries(rows) {
+  const latest = {}; const out = { Ryanair: [], Lufthansa: [] };
+  for (const r of rows) {
+    latest[r.leg] = r.price;
+    for (const [name, t] of Object.entries(TRIPS)) {
+      if (!t.legs.includes(r.leg)) continue;
+      if (t.legs.every(l => l in latest)) {
+        const y = t.legs.reduce((s, l) => s + latest[l], 0);
+        const arr = out[name];
+        if (arr.length && +arr[arr.length - 1].x === +r.t) arr[arr.length - 1].y = y;
+        else arr.push({ x: r.t, y });
+      }
+    }
+  }
+  return out;
+}
+
+function legendHTML(items) {
+  return items.map(i => `<span><i class="swatch" style="background:${i.color}"></i>${i.label}</span>`).join("");
+}
+
+// Direct label at the end of each line (text in text colour, swatch carries identity)
+const endLabels = {
+  id: "endLabels",
+  afterDatasetsDraw(chart) {
+    const { ctx } = chart;
+    ctx.save();
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillStyle = css("--text-primary");
+    ctx.textBaseline = "middle";
+    chart.data.datasets.forEach((ds, i) => {
+      const meta = chart.getDatasetMeta(i);
+      if (meta.hidden || !meta.data.length) return;
+      const p = meta.data[meta.data.length - 1];
+      ctx.fillText(ds.short, p.x + 8, p.y);
+    });
+    ctx.restore();
+  },
+};
+
+function makeChart(canvas, datasets) {
+  const grid = css("--grid"), muted = css("--text-secondary");
+  return new Chart(canvas, {
+    type: "line",
+    data: { datasets },
+    plugins: [endLabels],
+    options: {
+      maintainAspectRatio: false,
+      animation: false,
+      layout: { padding: { right: 64 } },
+      interaction: { mode: "index", intersect: false },
+      elements: { line: { borderWidth: 2, stepped: "before" }, point: { radius: 0, hoverRadius: 5, hitRadius: 12 } },
+      scales: {
+        x: { type: "time", time: { tooltipFormat: "d MMM, HH:mm" }, grid: { display: false }, ticks: { color: muted, maxRotation: 0, autoSkipPadding: 24 }, border: { color: grid } },
+        y: { grid: { color: grid }, border: { display: false }, ticks: { color: muted, callback: v => "€" + v } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.short}: ${eur(c.parsed.y)}` } },
+      },
+    },
+  });
+}
+
+async function main() {
+  let rows;
+  try {
+    const res = await fetch("data/prices.csv?" + Date.now());
+    if (!res.ok) throw new Error();
+    rows = parseCSV(await res.text());
+  } catch { rows = []; }
+
+  if (!rows.length) {
+    document.getElementById("sub").textContent = "No prices yet. The first check runs within 30 minutes.";
+    return;
+  }
+  const last = rows[rows.length - 1].t;
+  document.getElementById("sub").textContent =
+    `${rows.length} prices recorded · last check ${last.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
+
+  // Tiles: current round-trip total vs its low
+  const trips = tripSeries(rows);
+  const tiles = [];
+  for (const [name, pts] of Object.entries(trips)) {
+    const color = css(`--series-${TRIPS[name].slot}`);
+    if (!pts.length) {
+      tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name} round trip</div><div class="value">–</div><div class="meta">Waiting for both legs</div></div>`);
+      continue;
+    }
+    const now = pts[pts.length - 1].y, low = Math.min(...pts.map(p => p.y)), high = Math.max(...pts.map(p => p.y));
+    const meta = now <= low ? `<span class="atlow">✓ At its lowest so far</span>` : `Low ${eur(low)} · high ${eur(high)}`;
+    tiles.push(`<div class="tile"><div class="label"><i class="swatch" style="background:${color}"></i>${name} round trip</div><div class="value">${eur(now)}</div><div class="meta">${meta}</div></div>`);
+  }
+  document.getElementById("tiles").innerHTML = tiles.join("");
+
+  // Round-trip chart
+  const tripDs = Object.entries(trips).filter(([, p]) => p.length).map(([name, pts]) => ({
+    label: name, short: name, data: pts, borderColor: css(`--series-${TRIPS[name].slot}`), backgroundColor: css(`--series-${TRIPS[name].slot}`),
+  }));
+  document.getElementById("legend-trip").innerHTML = legendHTML(tripDs.map(d => ({ color: d.borderColor, label: d.label })));
+  makeChart(document.getElementById("trip"), tripDs);
+
+  // Per-leg chart
+  const legDs = Object.entries(LEGS).map(([id, l]) => ({
+    label: l.label, short: id, borderColor: css(`--series-${l.slot}`), backgroundColor: css(`--series-${l.slot}`),
+    data: rows.filter(r => r.leg === id).map(r => ({ x: r.t, y: r.price })),
+  })).filter(d => d.data.length);
+  document.getElementById("legend-legs").innerHTML = legendHTML(legDs.map(d => ({ color: d.borderColor, label: d.label })));
+  makeChart(document.getElementById("legs"), legDs);
+
+  // Table view
+  const recent = rows.slice(-40).reverse();
+  document.getElementById("table").innerHTML =
+    `<table><tr><th>Checked</th><th>Flight</th><th>Price</th></tr>` +
+    recent.map(r => `<tr><td>${r.t.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td><td>${r.leg}</td><td>${eur(r.price)}</td></tr>`).join("") +
+    `</table>`;
+}
+main();
+</script>
+</body>
+</html>
